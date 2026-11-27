@@ -1,4 +1,4 @@
-# @matshagam/opencode-system-monitor
+# opencode-system-monitor
 
 System monitor card for the [OpenCode](https://opencode.ai) TUI sidebar: live CPU, RAM and swap
 usage, a free-memory readout under the memory bars, and GPU/VRAM when `nvidia-smi` is available.
