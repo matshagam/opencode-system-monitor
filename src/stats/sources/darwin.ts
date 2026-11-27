@@ -10,7 +10,6 @@ export function darwinSource(deps: CollectorDeps): StatsSource {
     }
   }
   return {
-    hasGpu: false,
     async cpuTimes() {
       return cpuTimesFromCpus(deps.cpus())
     },

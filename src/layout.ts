@@ -1,5 +1,5 @@
-import { USAGE_HIGH, tempColor, usageColor } from "./scale"
-import type { Cell, Color, GpuStats, MetricKind, Palette, RamStats, Segment, SystemStats } from "./types"
+import { USAGE_HIGH, usageColor } from "./scale"
+import type { Cell, Color, Palette, RamStats, Segment, SystemStats } from "./types"
 
 export const CELL_GAP = 1
 
@@ -9,12 +9,24 @@ const known = (n: number | null | undefined): n is number => n != null && Number
 const clamp = (p: number): number => Math.max(0, Math.min(100, p))
 const seg = (text: string, fg: Color, bold = false): Segment => ({ text, fg, bold })
 
+export interface DetailParts {
+  word: string
+  value: string
+}
+
 /** Free memory under the bar: one decimal, but a trailing ".0" is dropped (18.0 -> 18, 10.2 -> 10.2). */
-export function freeParts(mem: Pick<RamStats, "usedGiB" | "totalGiB"> | null | undefined): { word: string; value: string } | null {
+export function freeParts(mem: Pick<RamStats, "usedGiB" | "totalGiB"> | null | undefined): DetailParts | null {
   if (!mem || !known(mem.usedGiB) || !known(mem.totalGiB) || mem.totalGiB <= 0) return null
   const free = Math.max(0, mem.totalGiB - mem.usedGiB)
   const tenths = free.toFixed(1)
   return { word: "free", value: `${tenths.endsWith(".0") ? free.toFixed(0) : tenths}G` }
+}
+
+/** CPU temperature under the bar, formatted like the free line: 45.0 -> 45°, 43.24 -> 43.2°. */
+export function tempParts(celsius: number | null | undefined): DetailParts | null {
+  if (!known(celsius)) return null
+  const tenths = celsius.toFixed(1)
+  return { word: "temp", value: `${tenths.endsWith(".0") ? celsius.toFixed(0) : tenths}°` }
 }
 
 const percentValue = (colors: Palette, percent: number | null, accent: Color): Segment =>
@@ -24,17 +36,10 @@ const percentValue = (colors: Palette, percent: number | null, accent: Color): S
 
 /**
  * A cell carries no fixed width: flexGrow sizes it, so the bar is a percentage-width block and the
- * label/value and free rows are spread by `justifyContent` instead of padding with spaces.
+ * label/value and detail rows are spread by `justifyContent` instead of padding with spaces.
  */
-function usageCell(
-  colors: Palette,
-  label: string,
-  kind: MetricKind,
-  percent: number | null,
-  mem?: Pick<RamStats, "usedGiB" | "totalGiB"> | null,
-): Cell {
-  const accent = known(percent) ? usageColor(colors, kind, clamp(percent)) : colors.muted
-  const free = freeParts(mem)
+function usageCell(colors: Palette, label: string, percent: number | null, detail: DetailParts | null): Cell {
+  const accent = known(percent) ? usageColor(colors, clamp(percent)) : colors.muted
   return {
     label: seg(label, colors.muted),
     value: percentValue(colors, percent, accent),
@@ -43,38 +48,21 @@ function usageCell(
       accent,
       track: colors.border,
     },
-    detail: free
+    detail: detail
       ? {
-          left: seg(free.word, colors.muted),
-          right: seg(free.value, colors.muted),
+          left: seg(detail.word, colors.muted),
+          right: seg(detail.value, colors.muted),
         }
       : null,
   }
 }
 
-const gpuOf = (stats: SystemStats): GpuStats | null => (stats.gpu && "util" in stats.gpu ? stats.gpu : null)
-
-/** Grid rows: [CPU, RAM, SWAP] and [GPU, VRAM] when a GPU is present. */
+/** Grid rows: CPU (with temperature), RAM and SWAP (with free memory) share the single row. */
 export function gridRows(colors: Palette, stats: SystemStats): Cell[][] {
-  const first = [
-    usageCell(colors, "CPU", "cpu", stats.cpu?.percent ?? null),
-    usageCell(colors, "RAM", "ram", stats.ram?.percent ?? null, stats.ram),
-    usageCell(colors, "SWAP", "swap", stats.swap?.percent ?? null, stats.swap),
+  const row = [
+    usageCell(colors, "CPU", stats.cpu?.percent ?? null, tempParts(stats.tempC)),
+    usageCell(colors, "RAM", stats.ram?.percent ?? null, freeParts(stats.ram)),
+    usageCell(colors, "SWAP", stats.swap?.percent ?? null, freeParts(stats.swap)),
   ]
-  const gpu = gpuOf(stats)
-  const second = stats.gpu
-    ? [usageCell(colors, "GPU", "gpu", gpu?.util ?? null), usageCell(colors, "VRAM", "vram", gpu?.vramPercent ?? null)]
-    : []
-  return [first, second].filter((row) => row.length > 0)
-}
-
-/** Title pieces: the label stays in the base text color, only the GPU temperature follows tempColor. */
-export function titleSegments(colors: Palette, stats: SystemStats): Segment[] {
-  const temp = gpuOf(stats)?.temp
-  if (!known(temp)) return [seg(" System ", colors.base)]
-  return [
-    seg(" System ·", colors.base),
-    seg(` ${Math.round(temp)}°`, tempColor(colors, temp)),
-    seg(" ", colors.base),
-  ]
+  return [row]
 }

@@ -13,8 +13,6 @@ export interface Palette {
   warning: Color
   yellow: Color
   error: Color
-  purple: Color
-  pink: Color
 }
 
 export interface CpuStats {
@@ -30,24 +28,12 @@ export interface SwapStats {
   usedGiB: number
   totalGiB: number
 }
-export interface GpuStats {
-  util: number
-  temp: number | null
-  vramPercent: number
-  vramUsedGiB: number
-  vramTotalGiB: number
-  name: string
-}
-/** `null` means nvidia-smi is not installed. */
-export type GpuResult = GpuStats | { error: string } | null
 export interface SystemStats {
   cpu: CpuStats | null
+  tempC: number | null
   ram: RamStats | null
-  gpu: GpuResult
   swap: SwapStats | null
 }
-
-export type MetricKind = "cpu" | "ram" | "gpu" | "vram" | "swap"
 
 export interface Segment {
   text: string

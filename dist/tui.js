@@ -3,22 +3,31 @@ import { createComponent as _$createComponent2 } from "opentui:runtime-module:%4
 import { createSignal } from "opentui:runtime-module:solid-js";
 
 // src/stats/collect.ts
-import { readFile } from "node:fs/promises";
-import { cpus, freemem, totalmem } from "node:os";
+import { cpus, totalmem } from "node:os";
 
-// src/stats/parse.ts
-var KIB_PER_GIB = 1024 * 1024;
-var MIB_PER_GIB = 1024;
-function parseCpuTimes(procStat) {
-  const line = procStat.split(`
-`).find((l) => l.startsWith("cpu "));
+// src/stats/macmon.ts
+var MACMON_ARGS = ["pipe", "-s", "1", "-i", "0"];
+function parseMacmonTemp(stdout) {
+  const line = stdout.trim().split(`
+`).filter((entry) => entry.trim().startsWith("{")).pop();
   if (!line)
     return null;
-  const values = line.trim().split(/\s+/).slice(1).map(Number);
-  if (values.length === 0 || values.some((n) => !Number.isFinite(n)))
+  try {
+    const value = JSON.parse(line).temp?.cpu_temp_avg;
+    return typeof value === "number" && Number.isFinite(value) ? value : null;
+  } catch {
     return null;
-  return { idle: (values[3] ?? 0) + (values[4] ?? 0), total: values.reduce((a, b) => a + b, 0) };
+  }
 }
+async function readCpuTemp(run, signal) {
+  try {
+    return parseMacmonTemp(await run("macmon", MACMON_ARGS, signal));
+  } catch {
+    return null;
+  }
+}
+
+// src/stats/parse.ts
 function cpuPercent(prev, next) {
   if (!prev || !next)
     return null;
@@ -26,43 +35,6 @@ function cpuPercent(prev, next) {
   if (dTotal <= 0)
     return null;
   return (1 - (next.idle - prev.idle) / dTotal) * 100;
-}
-function meminfoKib(text, key) {
-  const match = new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(text);
-  return match?.[1] === undefined ? null : Number(match[1]);
-}
-function parseMeminfo(meminfo) {
-  const total = meminfoKib(meminfo, "MemTotal");
-  const available = meminfoKib(meminfo, "MemAvailable");
-  if (total === null || available === null || total <= 0)
-    return null;
-  const used = total - available;
-  return { percent: used / total * 100, usedGiB: used / KIB_PER_GIB, totalGiB: total / KIB_PER_GIB };
-}
-function parseSwap(meminfo) {
-  const total = meminfoKib(meminfo, "SwapTotal");
-  const free = meminfoKib(meminfo, "SwapFree");
-  if (total === null || free === null || total <= 0)
-    return null;
-  const used = Math.max(0, total - free);
-  return { percent: used / total * 100, usedGiB: used / KIB_PER_GIB, totalGiB: total / KIB_PER_GIB };
-}
-function parseNvidiaSmi(stdout) {
-  const fields = stdout.trim().split(`
-`)[0]?.split(",").map((s) => s.trim());
-  if (!fields || fields.length < 5)
-    return null;
-  const [util, used, total, temp] = fields.slice(0, 4).map(Number);
-  if (![util, used, total].every(Number.isFinite))
-    return null;
-  return {
-    name: fields.slice(4).join(","),
-    util,
-    temp: Number.isFinite(temp) ? temp : null,
-    vramPercent: total > 0 ? used / total * 100 : 0,
-    vramUsedGiB: used / MIB_PER_GIB,
-    vramTotalGiB: total / MIB_PER_GIB
-  };
 }
 
 // src/stats/run.ts
@@ -114,22 +86,9 @@ function runCommand(file, args, opts) {
   });
 }
 
-// src/stats/smi.ts
-var SMI_ARGS = [
-  "--query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,name",
-  "--format=csv,noheader,nounits"
-];
-var SMI_TIMEOUT_MS = 3000;
-var MAX_OUTPUT_BYTES = 64 * 1024;
-function runNvidiaSmi(signal) {
-  return runCommand("nvidia-smi", SMI_ARGS, { timeoutMs: SMI_TIMEOUT_MS, maxBytes: MAX_OUTPUT_BYTES, signal });
-}
-
 // src/stats/parse-os.ts
 var BYTES_PER_GIB = 1024 ** 3;
-var BYTES_PER_MIB = 1024 ** 2;
-var UNIT_BYTES = { K: 1024, M: BYTES_PER_MIB, G: BYTES_PER_GIB, T: 1024 ** 4 };
-var WIN_PAGEFILE_SCRIPT = 'Get-CimInstance Win32_PageFileUsage | ForEach-Object { "$($_.AllocatedBaseSize) $($_.CurrentUsage)" }';
+var UNIT_BYTES = { K: 1024, M: 1024 ** 2, G: BYTES_PER_GIB, T: 1024 ** 4 };
 function cpuTimesFromCpus(cpus) {
   if (cpus.length === 0)
     return null;
@@ -143,12 +102,6 @@ function cpuTimesFromCpus(cpus) {
 }
 function ramStats(used, total) {
   return { percent: used / total * 100, usedGiB: used / BYTES_PER_GIB, totalGiB: total / BYTES_PER_GIB };
-}
-function ramFromTotals(totalBytes, availableBytes) {
-  if (!Number.isFinite(totalBytes) || !Number.isFinite(availableBytes) || totalBytes <= 0)
-    return null;
-  const available = Math.min(Math.max(availableBytes, 0), totalBytes);
-  return ramStats(totalBytes - available, totalBytes);
 }
 function vmStatPages(stdout, label) {
   const match = new RegExp(`^${label}:\\s+(\\d+)\\.?\\s*$`, "m").exec(stdout);
@@ -180,18 +133,6 @@ function parseSwapUsage(stdout) {
   const used = swapField(stdout, "used");
   return total === null || used === null ? null : swapStats(used, total);
 }
-function parsePageFile(stdout) {
-  let total = 0;
-  let used = 0;
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s*(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*$/.exec(line);
-    if (!match)
-      continue;
-    total += Number(match[1]);
-    used += Number(match[2]);
-  }
-  return swapStats(used * BYTES_PER_MIB, total * BYTES_PER_MIB);
-}
 
 // src/stats/sources/darwin.ts
 function darwinSource(deps) {
@@ -203,7 +144,6 @@ function darwinSource(deps) {
     }
   };
   return {
-    hasGpu: false,
     async cpuTimes() {
       return cpuTimesFromCpus(deps.cpus());
     },
@@ -217,118 +157,45 @@ function darwinSource(deps) {
   };
 }
 
-// src/stats/sources/generic.ts
-function genericSource(deps) {
-  return {
-    hasGpu: true,
-    async cpuTimes() {
-      return cpuTimesFromCpus(deps.cpus());
-    },
-    async memory() {
-      return { ram: ramFromTotals(deps.totalmem(), deps.freemem()), swap: null };
-    }
-  };
-}
-
-// src/stats/sources/linux.ts
-function linuxSource(deps) {
-  return {
-    hasGpu: true,
-    async cpuTimes() {
-      return parseCpuTimes(await deps.readText("/proc/stat"));
-    },
-    async memory() {
-      const meminfo = await deps.readText("/proc/meminfo");
-      return { ram: parseMeminfo(meminfo), swap: parseSwap(meminfo) };
-    }
-  };
-}
-
-// src/stats/sources/win32.ts
-var SWAP_REFRESH_MS = 30000;
-var POWERSHELL_ARGS = ["-NoProfile", "-NonInteractive", "-Command", WIN_PAGEFILE_SCRIPT];
-function win32Source(deps) {
-  let cached = null;
-  let nextRefresh = 0;
-  const swap = async (signal) => {
-    const now = deps.now();
-    if (now < nextRefresh)
-      return cached;
-    nextRefresh = now + SWAP_REFRESH_MS;
-    try {
-      cached = parsePageFile(await deps.run("powershell.exe", POWERSHELL_ARGS, signal));
-    } catch {
-      cached = null;
-    }
-    return cached;
-  };
-  return {
-    hasGpu: true,
-    async cpuTimes() {
-      return cpuTimesFromCpus(deps.cpus());
-    },
-    async memory(signal) {
-      return { ram: ramFromTotals(deps.totalmem(), deps.freemem()), swap: await swap(signal) };
-    }
-  };
-}
-
 // src/stats/collect.ts
 var RUN_TIMEOUT_MS = 3000;
 var RUN_MAX_BYTES = 64 * 1024;
+var TEMP_TTL_MS = 1e4;
 var defaultDeps = {
-  readText: (path) => readFile(path, "utf8"),
-  runSmi: runNvidiaSmi,
   run: (file, args, signal) => runCommand(file, args, { timeoutMs: RUN_TIMEOUT_MS, maxBytes: RUN_MAX_BYTES, signal }),
   cpus,
   totalmem,
-  freemem,
-  now: Date.now,
-  platform: process.platform,
-  env: process.env
+  now: Date.now
 };
-var hasCode = (err, code) => typeof err === "object" && err !== null && err.code === code;
-var messageOf = (err) => err instanceof Error ? err.message : String(err);
 var settled = (r) => r.status === "fulfilled" ? r.value : null;
-function sourceFor(deps) {
-  switch (deps.platform) {
-    case "linux":
-      return linuxSource(deps);
-    case "darwin":
-      return darwinSource(deps);
-    case "win32":
-      return win32Source(deps);
-    default:
-      return genericSource(deps);
-  }
-}
-async function collectGpu(deps, signal) {
-  try {
-    const gpu = parseNvidiaSmi(await deps.runSmi(signal));
-    return gpu ?? { error: "unexpected nvidia-smi output" };
-  } catch (err) {
-    return hasCode(err, "ENOENT") ? null : { error: messageOf(err) };
-  }
-}
 function createCollector(overrides = {}) {
   const deps = { ...defaultDeps, ...overrides };
-  const source = sourceFor(deps);
+  const source = darwinSource(deps);
   let prevCpu = null;
+  let tempC = null;
+  let tempAt = Number.NEGATIVE_INFINITY;
   const cpu = async () => {
     const next = await source.cpuTimes();
     const prev = prevCpu;
     prevCpu = next;
     return next ? { percent: cpuPercent(prev, next) } : null;
   };
-  const gpu = (signal) => source.hasGpu ? collectGpu(deps, signal) : Promise.resolve(null);
+  const temperature = async (signal) => {
+    const at = deps.now();
+    if (at - tempAt < TEMP_TTL_MS)
+      return tempC;
+    tempAt = at;
+    tempC = await readCpuTemp(deps.run, signal);
+    return tempC;
+  };
   return {
     async collect(signal) {
-      const [c, m, g] = await Promise.allSettled([cpu(), source.memory(signal), gpu(signal)]);
+      const [c, m, t] = await Promise.allSettled([cpu(), source.memory(signal), temperature(signal)]);
       const mem = m.status === "fulfilled" ? m.value : null;
       return {
         cpu: settled(c),
+        tempC: settled(t),
         ram: mem?.ram ?? null,
-        gpu: g.status === "fulfilled" ? g.value : null,
         swap: mem?.swap ?? null
       };
     }
@@ -363,13 +230,8 @@ import { For } from "opentui:runtime-module:solid-js";
 
 // src/scale.ts
 var USAGE_HIGH = 65;
-var USAGE_MID = USAGE_HIGH / 2;
 var USAGE_WARN = 80;
 var USAGE_CRIT = 92;
-var TEMP_COOL = 50;
-var TEMP_WARN = 60;
-var TEMP_HOT = 75;
-var TEMP_CRIT = 85;
 var hex2 = (n) => Math.round(n).toString(16).padStart(2, "0");
 var toHex = ([r, g, b]) => `#${hex2(r)}${hex2(g)}${hex2(b)}`;
 function toRgb(color) {
@@ -398,32 +260,11 @@ function stops(points, v) {
   const [x1, c1] = points[i];
   return lerp(c0, c1, (v - x0) / (x1 - x0));
 }
-function lowColor(c, kind, v) {
-  switch (kind) {
-    case "cpu":
-    case "ram":
-    case "swap":
-      return lerp(c.success, c.yellow, v / USAGE_HIGH);
-    case "gpu":
-    case "vram":
-      return stops([[0, c.purple], [USAGE_MID, c.pink], [USAGE_HIGH, c.yellow]], v);
-  }
-}
-function usageColor(colors, kind, value) {
+function usageColor(colors, value) {
   if (value >= USAGE_HIGH) {
     return stops([[USAGE_HIGH, colors.yellow], [USAGE_WARN, colors.warning], [USAGE_CRIT, colors.error]], value);
   }
-  return lowColor(colors, kind, value);
-}
-function tempColor(colors, tempC) {
-  if (tempC === null)
-    return lerp(colors.muted, colors.muted, 0);
-  return stops([
-    [TEMP_COOL, colors.success],
-    [TEMP_WARN, colors.yellow],
-    [TEMP_HOT, colors.warning],
-    [TEMP_CRIT, colors.error]
-  ], tempC);
+  return lerp(colors.success, colors.yellow, value / USAGE_HIGH);
 }
 
 // src/layout.ts
@@ -439,10 +280,15 @@ function freeParts(mem) {
   const tenths = free.toFixed(1);
   return { word: "free", value: `${tenths.endsWith(".0") ? free.toFixed(0) : tenths}G` };
 }
+function tempParts(celsius) {
+  if (!known(celsius))
+    return null;
+  const tenths = celsius.toFixed(1);
+  return { word: "temp", value: `${tenths.endsWith(".0") ? celsius.toFixed(0) : tenths}°` };
+}
 var percentValue = (colors, percent, accent) => known(percent) ? seg(`${Math.round(clamp(percent))}%`, clamp(percent) >= USAGE_HIGH ? accent : colors.base, true) : seg(MISSING, colors.muted);
-function usageCell(colors, label, kind, percent, mem) {
-  const accent = known(percent) ? usageColor(colors, kind, clamp(percent)) : colors.muted;
-  const free = freeParts(mem);
+function usageCell(colors, label, percent, detail) {
+  const accent = known(percent) ? usageColor(colors, clamp(percent)) : colors.muted;
   return {
     label: seg(label, colors.muted),
     value: percentValue(colors, percent, accent),
@@ -451,39 +297,24 @@ function usageCell(colors, label, kind, percent, mem) {
       accent,
       track: colors.border
     },
-    detail: free ? {
-      left: seg(free.word, colors.muted),
-      right: seg(free.value, colors.muted)
+    detail: detail ? {
+      left: seg(detail.word, colors.muted),
+      right: seg(detail.value, colors.muted)
     } : null
   };
 }
-var gpuOf = (stats) => stats.gpu && ("util" in stats.gpu) ? stats.gpu : null;
 function gridRows(colors, stats) {
-  const first = [
-    usageCell(colors, "CPU", "cpu", stats.cpu?.percent ?? null),
-    usageCell(colors, "RAM", "ram", stats.ram?.percent ?? null, stats.ram),
-    usageCell(colors, "SWAP", "swap", stats.swap?.percent ?? null, stats.swap)
+  const row = [
+    usageCell(colors, "CPU", stats.cpu?.percent ?? null, tempParts(stats.tempC)),
+    usageCell(colors, "RAM", stats.ram?.percent ?? null, freeParts(stats.ram)),
+    usageCell(colors, "SWAP", stats.swap?.percent ?? null, freeParts(stats.swap))
   ];
-  const gpu = gpuOf(stats);
-  const second = stats.gpu ? [usageCell(colors, "GPU", "gpu", gpu?.util ?? null), usageCell(colors, "VRAM", "vram", gpu?.vramPercent ?? null)] : [];
-  return [first, second].filter((row) => row.length > 0);
-}
-function titleSegments(colors, stats) {
-  const temp = gpuOf(stats)?.temp;
-  if (!known(temp))
-    return [seg(" System ", colors.base)];
-  return [
-    seg(" System ·", colors.base),
-    seg(` ${Math.round(temp)}°`, tempColor(colors, temp)),
-    seg(" ", colors.base)
-  ];
+  return [row];
 }
 
 // src/palette.ts
 function palette(theme) {
   const t = theme;
-  const purple = t.syntax.keyword;
-  const error = t.text.feedback.error.base;
   return {
     base: t.text.base,
     muted: t.text.muted,
@@ -491,14 +322,11 @@ function palette(theme) {
     success: t.text.feedback.success.base,
     warning: t.text.feedback.warning.base,
     yellow: t.syntax.type,
-    error,
-    purple,
-    pink: lerp(purple, error, 0.4)
+    error: t.text.feedback.error.base
   };
 }
 
 // src/view.tsx
-var NBSP = " ";
 function Line(props) {
   return (() => {
     var _el$ = _$createElement("box");
@@ -608,64 +436,36 @@ function CellView(props) {
     return _el$8;
   })();
 }
-function Title(props) {
-  return (() => {
-    var _el$9 = _$createElement("text");
-    _$setProp(_el$9, "position", "absolute");
-    _$setProp(_el$9, "top", 0);
-    _$setProp(_el$9, "left", 2);
-    _$insert(_el$9, _$createComponent(For, {
-      get each() {
-        return props.segments;
-      },
-      children: (s) => (() => {
-        var _el$0 = _$createElement("span");
-        _$insert(_el$0, () => s.text.replaceAll(" ", NBSP));
-        _$effect((_$p) => _$setProp(_el$0, "style", {
-          fg: s.fg
-        }, _$p));
-        return _el$0;
-      })()
-    }));
-    return _el$9;
-  })();
-}
 function MonitorView(props) {
   const colors = () => palette(props.theme);
   return (() => {
-    var _el$1 = _$createElement("box"), _el$10 = _$createElement("box");
-    _$insertNode(_el$1, _el$10);
-    _$setProp(_el$10, "width", "100%");
-    _$setProp(_el$10, "border", true);
-    _$setProp(_el$10, "borderStyle", "rounded");
-    _$setProp(_el$10, "paddingX", 1);
-    _$setProp(_el$10, "paddingY", 0);
-    _$setProp(_el$10, "gap", 0);
-    _$insert(_el$10, _$createComponent(For, {
+    var _el$9 = _$createElement("box");
+    _$setProp(_el$9, "width", "100%");
+    _$setProp(_el$9, "border", true);
+    _$setProp(_el$9, "borderStyle", "rounded");
+    _$setProp(_el$9, "paddingX", 1);
+    _$setProp(_el$9, "paddingY", 0);
+    _$setProp(_el$9, "gap", 0);
+    _$insert(_el$9, _$createComponent(For, {
       get each() {
         return gridRows(colors(), props.stats());
       },
       children: (row) => (() => {
-        var _el$11 = _$createElement("box");
-        _$setProp(_el$11, "flexDirection", "row");
-        _$setProp(_el$11, "gap", CELL_GAP);
-        _$setProp(_el$11, "width", "100%");
-        _$insert(_el$11, _$createComponent(For, {
+        var _el$0 = _$createElement("box");
+        _$setProp(_el$0, "flexDirection", "row");
+        _$setProp(_el$0, "gap", CELL_GAP);
+        _$setProp(_el$0, "width", "100%");
+        _$insert(_el$0, _$createComponent(For, {
           each: row,
           children: (c) => _$createComponent(CellView, {
             cell: c
           })
         }));
-        return _el$11;
+        return _el$0;
       })()
     }));
-    _$insert(_el$1, _$createComponent(Title, {
-      get segments() {
-        return titleSegments(colors(), props.stats());
-      }
-    }), null);
-    _$effect((_$p) => _$setProp(_el$10, "borderColor", colors().border, _$p));
-    return _el$1;
+    _$effect((_$p) => _$setProp(_el$9, "borderColor", colors().border, _$p));
+    return _el$9;
   })();
 }
 
@@ -673,8 +473,8 @@ function MonitorView(props) {
 var ID = "opencode-system-monitor";
 var EMPTY = {
   cpu: null,
+  tempC: null,
   ram: null,
-  gpu: null,
   swap: null
 };
 var plugin = {

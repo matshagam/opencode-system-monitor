@@ -1,10 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { CELL_GAP, freeParts, gridRows, titleSegments } from "../src/layout"
-import { tempColor, usageColor } from "../src/scale"
-import type { Segment, SystemStats } from "../src/types"
+import { CELL_GAP, freeParts, gridRows, tempParts } from "../src/layout"
+import { usageColor } from "../src/scale"
 import { colors as c, fullStats } from "./fixtures"
-
-const withGpu = (gpu: SystemStats["gpu"]): SystemStats => ({ ...fullStats, gpu })
 
 describe("constants", () => {
   test("cells are separated by a single column", () => {
@@ -33,13 +30,29 @@ describe("freeParts", () => {
   })
 })
 
+describe("tempParts", () => {
+  test("formats one decimal like the free line", () => {
+    expect(tempParts(43.234)).toEqual({ word: "temp", value: "43.2°" })
+    expect(tempParts(40.888)).toEqual({ word: "temp", value: "40.9°" })
+  })
+
+  test("a trailing .0 is dropped", () => {
+    expect(tempParts(45)).toEqual({ word: "temp", value: "45°" })
+    expect(tempParts(45.0)).toEqual({ word: "temp", value: "45°" })
+  })
+
+  test("null when the temperature is unknown", () => {
+    expect(tempParts(null)).toBeNull()
+    expect(tempParts(undefined)).toBeNull()
+    expect(tempParts(Number.NaN)).toBeNull()
+    expect(tempParts(Number.POSITIVE_INFINITY)).toBeNull()
+  })
+})
+
 describe("gridRows", () => {
-  test("first row is CPU/RAM/SWAP, second is GPU/VRAM", () => {
+  test("the single row is CPU/RAM/SWAP", () => {
     const rows = gridRows(c, fullStats)
-    expect(rows.map((row) => row.map((cell) => cell.label.text))).toEqual([
-      ["CPU", "RAM", "SWAP"],
-      ["GPU", "VRAM"],
-    ])
+    expect(rows.map((row) => row.map((cell) => cell.label.text))).toEqual([["CPU", "RAM", "SWAP"]])
   })
 
   test("values are rounded percentages, clamped to 0–100", () => {
@@ -53,17 +66,16 @@ describe("gridRows", () => {
 
   test("bar accent follows the usage scale, the track is the border color", () => {
     const rows = gridRows(c, fullStats)
-    expect(rows[0]![0]!.bar.accent).toBe(usageColor(c, "cpu", 30))
-    expect(rows[0]![1]!.bar.accent).toBe(usageColor(c, "ram", 56))
-    expect(rows[0]![2]!.bar.accent).toBe(usageColor(c, "swap", 12.5))
-    expect(rows[1]![0]!.bar.accent).toBe(usageColor(c, "gpu", 89))
-    expect(rows[1]![1]!.bar.accent).toBe(usageColor(c, "vram", 58))
+    expect(rows[0]![0]!.bar.accent).toBe(usageColor(c, 30))
+    expect(rows[0]![1]!.bar.accent).toBe(usageColor(c, 56))
+    expect(rows[0]![2]!.bar.accent).toBe(usageColor(c, 12.5))
     for (const cell of rows.flat()) expect(cell.bar.track).toBe(c.border)
   })
 
-  test("the free line sits under RAM and SWAP only", () => {
+  test("details: temp under CPU, free under RAM and SWAP", () => {
     const rows = gridRows(c, fullStats)
-    expect(rows[0]![0]!.detail).toBeNull()
+    expect(rows[0]![0]!.detail?.left.text).toBe("temp")
+    expect(rows[0]![0]!.detail?.right.text).toBe("43.2°")
     expect(rows[0]![1]!.detail?.left.text).toBe("free")
     expect(rows[0]![1]!.detail?.right.text).toBe("7G")
     expect(rows[0]![2]!.detail?.right.text).toBe("7G")
@@ -72,19 +84,6 @@ describe("gridRows", () => {
 })
 
 describe("gridRows degraded inputs", () => {
-  test("no gpu drops the second row entirely", () => {
-    const rows = gridRows(c, withGpu(null))
-    expect(rows).toHaveLength(1)
-    expect(rows[0]).toHaveLength(3)
-  })
-
-  test("gpu error keeps GPU/VRAM cells with an em dash and an unfilled bar", () => {
-    const rows = gridRows(c, withGpu({ error: "driver" }))
-    expect(rows[1]!.map((cell) => cell.value.text)).toEqual(["—", "—"])
-    expect(rows[1]![0]!.bar.percent).toBeNull()
-    expect(rows[1]![0]!.bar.accent).toBe(c.muted)
-  })
-
   test("unknown cpu and swap show an em dash and no free line", () => {
     const rows = gridRows(c, { ...fullStats, cpu: null, swap: null })
     expect(rows[0]![0]!.value.text).toBe("—")
@@ -92,31 +91,17 @@ describe("gridRows degraded inputs", () => {
     expect(rows[0]![2]!.value.text).toBe("—")
     expect(rows[0]![2]!.detail).toBeNull()
   })
-})
 
-describe("titleSegments", () => {
-  const text = (segs: Segment[]) => segs.map((s) => s.text).join("")
-  const withTemp = (temp: number | null) => withGpu({ ...(fullStats.gpu as object), temp } as SystemStats["gpu"])
-
-  test("shows the rounded GPU temperature when known", () => {
-    expect(text(titleSegments(c, fullStats))).toBe(" System · 62° ")
-    expect(text(titleSegments(c, withTemp(61.6)))).toBe(" System · 62° ")
+  test("unknown ram keeps its cell without a free line", () => {
+    const rows = gridRows(c, { ...fullStats, ram: null })
+    expect(rows[0]![1]!.value.text).toBe("—")
+    expect(rows[0]![1]!.bar.percent).toBeNull()
+    expect(rows[0]![1]!.detail).toBeNull()
   })
 
-  test("plain base-colored title for gpu null, error, or unknown temperature", () => {
-    for (const stats of [withGpu(null), withGpu({ error: "x" }), withTemp(null)]) {
-      expect(titleSegments(c, stats)).toEqual([{ text: " System ", fg: c.base, bold: false }])
-    }
-  })
-
-  test("only the temperature follows tempColor; the label stays base", () => {
-    const segs = titleSegments(c, fullStats)
-    expect(segs.filter((s) => s.fg === tempColor(c, 62)).map((s) => s.text)).toEqual([" 62°"])
-    expect(segs.filter((s) => s.fg !== tempColor(c, 62)).every((s) => s.fg === c.base)).toBe(true)
-  })
-
-  test("cool temperatures are green, hot ones red", () => {
-    expect(titleSegments(c, withTemp(40))[1]!.fg).toBe(c.success)
-    expect(titleSegments(c, withTemp(90))[1]!.fg).toBe(c.error)
+  test("unknown temperature leaves the CPU cell without a detail line", () => {
+    const rows = gridRows(c, { ...fullStats, tempC: null })
+    expect(rows[0]![0]!.value.text).toBe("30%")
+    expect(rows[0]![0]!.detail).toBeNull()
   })
 })

@@ -1,33 +1,34 @@
 # opencode-system-monitor
 
-System monitor card for the [OpenCode](https://opencode.ai) TUI sidebar: live CPU, RAM and swap
-usage, a free-memory readout under the memory bars, and GPU/VRAM when `nvidia-smi` is available.
-Bars and numbers follow the active OpenCode theme and update live.
+macOS system monitor card for the [OpenCode](https://opencode.ai) TUI sidebar: live CPU, RAM and
+swap usage with a free-memory readout under the memory bars. Bars and numbers follow the active
+OpenCode theme and update live.
 
 This is a fork of [Caio2a7/opencode-system-monitor](https://github.com/Caio2a7/opencode-system-monitor)
-(MIT). It keeps the rendering approach and the per-platform collectors, but drops the disk cell,
-adds the free-memory line and sizes the cells with flexbox instead of a fixed character width.
+(MIT). It keeps the rendering approach and the macOS collector, but drops the disk cell, the GPU
+cells and the other platforms, adds the free-memory line and sizes the cells with flexbox instead
+of a fixed character width.
 
 ## Card
 
 ```
-╭─ System ───────────────╮
-│ CPU        30%   RAM   56%   SWAP  13% │
-│ ███░░░░░░░      ████░░░░░      █░░░░░░░░ │
-│                  free 7G         free 7G │
-│ GPU        89%  VRAM   58%              │
-│ █████████░      ██████░░░               │
-╰─────────────────────────╯
+╭───────────────────────────────────────╮
+│ CPU 30%    RAM 56%    SWAP 13%        │
+│ ███░░░    ████░░░    █░░░░░░░         │
+│ temp 43.2°   free 7G     free 7G      │
+╰───────────────────────────────────────╯
 ```
 
-- Row one: `CPU`, `RAM`, `SWAP`. Row two appears only when a GPU is reported: `GPU`, `VRAM`.
-- RAM and swap carry a third line: `free` on the left edge and the free amount on the right.
-  One decimal is kept, but a trailing `.0` is dropped — `free 10.2G`, `free 18G`, `free 0G`.
-- `free` is `total - used`, where `used` is what the platform reports as used (on macOS
-  `active + wired + compressor`). It is therefore larger than `MemAvailable`-style figures.
+- The single row is `CPU`, `RAM`, `SWAP`; there is no title and no GPU/VRAM row.
+- CPU carries a temperature line when `macmon` is installed: `temp` on the left edge, `43.2°`
+  on the right. RAM and swap carry a free-memory line instead.
+- Temperature and free amounts keep one decimal, but a trailing `.0` is dropped — `45°`,
+  `free 10.2G`, `free 18G`, `free 0G`.
+- `free` is `total - used`, where `used` is `active + wired + compressor` from `vm_stat`. It is
+  therefore larger than `MemAvailable`-style figures.
 - Cells have no fixed width: they share the sidebar width with `flexGrow`, so the row always fills
   the slot minus the border, the horizontal padding and the one-column gaps.
-- An unknown metric shows `—` and an unfilled bar.
+- An unknown metric shows `—` and an unfilled bar; an unknown temperature simply omits the line.
 
 ## Install
 
@@ -47,6 +48,20 @@ Then add the plugin to `~/.config/opencode/cli.json`:
 
 A new TUI process is required: the card is rendered from `dist/tui.js` at startup.
 
+## Temperature
+
+CPU temperature comes from [`macmon`](https://github.com/vladkens/macmon), which reads the SMC
+without `sudo`:
+
+```sh
+brew install macmon
+```
+
+The plugin runs `macmon pipe -s 1 -i 0` at most once every 10 s and reads `temp.cpu_temp_avg`.
+If `macmon` is missing, exits non-zero or prints unexpected output, the temperature line is omitted
+and the rest of the card keeps working. When thermals matter, `macmon` also shows fan RPM and GPU
+temperature in its own TUI.
+
 ## Options
 
 | Option      | Type     | Default | Range        | Meaning                        |
@@ -57,15 +72,14 @@ Invalid values fall back to the default; the value is rounded and clamped.
 
 ## Data sources
 
-| Platform | CPU                                  | RAM / swap                                                                 |
-| -------- | ------------------------------------ | -------------------------------------------------------------------------- |
-| Linux    | `/proc/stat` deltas                  | `/proc/meminfo` (`MemTotal`/`MemAvailable`, `SwapTotal`/`SwapFree`)         |
-| macOS    | `os.cpus()` deltas                   | `vm_stat` and `sysctl -n vm.swapusage`                                     |
-| Windows  | `os.cpus()` deltas                   | `os.totalmem()`/`os.freemem()`, page file via PowerShell every 30 s max    |
-| Other    | `os.cpus()` deltas                   | `os.totalmem()`/`os.freemem()`, no swap                                    |
+macOS only (the package `os` field is `["darwin"]`):
 
-GPU, VRAM and GPU temperature come from `nvidia-smi` where the platform reports a GPU; macOS never
-spawns it. When `nvidia-smi` is missing the GPU cells are hidden; when it fails the cells show `—`.
+| Metric      | Source                                                      |
+| ----------- | ----------------------------------------------------------- |
+| CPU         | `os.cpus()` deltas                                           |
+| CPU temp    | `macmon pipe` (`temp.cpu_temp_avg`, optional, cached 10 s)   |
+| RAM         | `vm_stat` (`active + wired + compressor`, clamped to total)  |
+| Swap        | `sysctl -n vm.swapusage`                                     |
 
 ## Development
 

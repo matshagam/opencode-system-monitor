@@ -1,13 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import {
-  WIN_PAGEFILE_SCRIPT,
-  cpuTimesFromCpus,
-  parsePageFile,
-  parseSwapUsage,
-  parseVmStat,
-  ramFromTotals,
-} from "../src/stats/parse-os"
-import { PAGEFILE_OUT, SWAPUSAGE_G, SWAPUSAGE_M, VM_STAT } from "./fixtures"
+import { cpuTimesFromCpus, parseSwapUsage, parseVmStat } from "../src/stats/parse-os"
+import { SWAPUSAGE_G, SWAPUSAGE_M, VM_STAT } from "./fixtures"
 
 const GiB = 1024 ** 3
 const core = (user: number, nice: number, sys: number, idle: number, irq: number) => ({ times: { user, nice, sys, idle, irq } })
@@ -18,23 +11,6 @@ describe("cpuTimesFromCpus", () => {
   })
   test("empty list -> null", () => {
     expect(cpuTimesFromCpus([])).toBeNull()
-  })
-})
-
-describe("ramFromTotals", () => {
-  test("used = total - available", () => {
-    const r = ramFromTotals(16 * GiB, 4 * GiB)!
-    expect(r.percent).toBeCloseTo(75, 10)
-    expect(r.usedGiB).toBeCloseTo(12, 10)
-    expect(r.totalGiB).toBeCloseTo(16, 10)
-  })
-  test("available is clamped to [0, total]", () => {
-    expect(ramFromTotals(8 * GiB, 20 * GiB)!.percent).toBe(0)
-    expect(ramFromTotals(8 * GiB, -5)!.percent).toBeCloseTo(100, 10)
-  })
-  test("total <= 0 -> null", () => {
-    expect(ramFromTotals(0, 0)).toBeNull()
-    expect(ramFromTotals(-1, 0)).toBeNull()
   })
 })
 
@@ -87,25 +63,5 @@ describe("parseSwapUsage", () => {
   test("garbage -> null", () => {
     expect(parseSwapUsage("")).toBeNull()
     expect(parseSwapUsage("sysctl: unknown oid")).toBeNull()
-  })
-})
-
-describe("parsePageFile", () => {
-  test("sums two page files with CRLF", () => {
-    const s = parsePageFile(PAGEFILE_OUT)!
-    expect(s.totalGiB).toBeCloseTo(3072 / 1024, 10)
-    expect(s.usedGiB).toBeCloseTo(768 / 1024, 10)
-    expect(s.percent).toBeCloseTo(25, 10)
-  })
-  test("ignores junk lines among valid ones", () => {
-    expect(parsePageFile("hello\r\n1024 512\r\n\r\n")!.percent).toBeCloseTo(50, 10)
-  })
-  test("no valid lines or zero total -> null", () => {
-    expect(parsePageFile("")).toBeNull()
-    expect(parsePageFile("abc def\r\n")).toBeNull()
-    expect(parsePageFile("0 0\r\n")).toBeNull()
-  })
-  test("script queries Win32_PageFileUsage", () => {
-    expect(WIN_PAGEFILE_SCRIPT).toContain("Win32_PageFileUsage")
   })
 })

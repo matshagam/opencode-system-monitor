@@ -3,7 +3,6 @@ import { createSignal } from "solid-js"
 import { testRender } from "@opentui/solid"
 import { MonitorView } from "../src/view"
 import type { SystemStats } from "../src/types"
-import { lerp, tempColor } from "../src/scale"
 import { colors, fullStats } from "./fixtures"
 
 const theme = {
@@ -13,7 +12,7 @@ const theme = {
     muted: colors.muted,
     feedback: { success: { base: colors.success }, warning: { base: colors.warning }, error: { base: colors.error } },
   },
-  syntax: { type: colors.yellow, keyword: colors.purple },
+  syntax: { type: colors.yellow },
 }
 
 // The card fills its container: 3 cells + 2 gaps inside 2 padding and 2 border columns.
@@ -33,7 +32,6 @@ async function frame(stats: SystemStats): Promise<{ setup: Setup; lines: string[
     { width: 40, height: 12 },
   )
   await setup.renderOnce()
-  // The title overlay uses no-break spaces so it masks the border line; compare as plain spaces.
   return { setup, lines: setup.captureCharFrame().replaceAll("\u00a0", " ").split("\n") }
 }
 
@@ -45,12 +43,11 @@ afterEach(() => {
 })
 
 describe("MonitorView", () => {
-  test("title shares the top border row of a card as wide as its container", async () => {
+  test("top border is plain: no title, no temperature", async () => {
     const { lines } = await frame(fullStats)
     const top = lines[0]!.trimEnd()
-    expect(top.startsWith("╭─ System · 62° ─")).toBe(true)
-    expect(top.endsWith("╮")).toBe(true)
-    expect([...top]).toHaveLength(CARD_WIDTH)
+    expect(top).toBe(`╭${"─".repeat(CARD_WIDTH - 2)}╮`)
+    expect(top).not.toContain("System")
     const last = bottom(lines)
     expect(last).toBeGreaterThan(1)
     expect([...lines[last]!.trimEnd()]).toHaveLength(CARD_WIDTH)
@@ -67,21 +64,25 @@ describe("MonitorView", () => {
     }
   })
 
-  test("title without GPU temperature has no temperature part", async () => {
-    const { lines } = await frame({ ...fullStats, gpu: null })
-    expect(lines[0]!.startsWith("╭─ System ─")).toBe(true)
+  test("only the CPU/RAM/SWAP row is rendered", async () => {
+    const { lines } = await frame(fullStats)
+    const text = lines.join("\n")
+    expect(text).toContain("CPU")
+    expect(text).toContain("RAM")
+    expect(text).toContain("SWAP")
+    expect(text).not.toContain("GPU")
+    expect(text).not.toContain("VRAM")
   })
 
-  test("label is base-colored, temperature follows tempColor, border keeps its color", async () => {
-    const { setup } = await frame(fullStats)
-    const spans = setup.captureSpans().lines[0]!.spans
-    const fg = (text: string) => {
-      const [r, g, b] = spans.find((sp) => sp.text.includes(text))?.fg.toInts() ?? []
-      return `#${[r, g, b].map((n) => (n ?? 0).toString(16).padStart(2, "0")).join("")}`
-    }
-    const norm = (color: Parameters<typeof lerp>[0]) => lerp(color, color, 0)
-    expect(fg("System")).toBe(norm(colors.base))
-    expect(fg("62°")).toBe(norm(tempColor(colors, 62)))
-    expect(fg("╭")).toBe(norm(colors.border))
+  test("shows the free-memory line under RAM and SWAP", async () => {
+    const { lines } = await frame(fullStats)
+    expect(lines.join("\n").match(/free/g)).toHaveLength(2)
+  })
+
+  test("shows the CPU temperature under CPU", async () => {
+    const { lines } = await frame(fullStats)
+    const text = lines.join("\n")
+    expect(text).toContain("temp")
+    expect(text).toContain("43.2°")
   })
 })

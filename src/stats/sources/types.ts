@@ -2,15 +2,10 @@ import type { RamStats, SwapStats } from "../../types"
 import type { CpuTimes } from "../parse"
 
 export interface CollectorDeps {
-  readText(path: string): Promise<string>
-  runSmi(signal?: AbortSignal): Promise<string>
   run(file: string, args: readonly string[], signal?: AbortSignal): Promise<string>
   cpus(): ReadonlyArray<{ times: { user: number; nice: number; sys: number; idle: number; irq: number } }>
   totalmem(): number
-  freemem(): number
   now(): number
-  platform: string
-  env: Readonly<Record<string, string | undefined>>
 }
 
 export interface MemoryStats {
@@ -22,6 +17,4 @@ export interface MemoryStats {
 export interface StatsSource {
   cpuTimes(): Promise<CpuTimes | null>
   memory(signal?: AbortSignal): Promise<MemoryStats>
-  /** false when the platform never has an NVIDIA GPU, so nvidia-smi is not spawned. */
-  readonly hasGpu: boolean
 }

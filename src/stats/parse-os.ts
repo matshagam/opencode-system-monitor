@@ -2,11 +2,7 @@ import type { RamStats, SwapStats } from "../types"
 import type { CpuTimes } from "./parse"
 
 const BYTES_PER_GIB = 1024 ** 3
-const BYTES_PER_MIB = 1024 ** 2
-const UNIT_BYTES: Readonly<Record<string, number>> = { K: 1024, M: BYTES_PER_MIB, G: BYTES_PER_GIB, T: 1024 ** 4 }
-
-export const WIN_PAGEFILE_SCRIPT =
-  'Get-CimInstance Win32_PageFileUsage | ForEach-Object { "$($_.AllocatedBaseSize) $($_.CurrentUsage)" }'
+const UNIT_BYTES: Readonly<Record<string, number>> = { K: 1024, M: 1024 ** 2, G: BYTES_PER_GIB, T: 1024 ** 4 }
 
 interface CpuCore {
   times: { user: number; nice: number; sys: number; idle: number; irq: number }
@@ -26,12 +22,6 @@ export function cpuTimesFromCpus(cpus: ReadonlyArray<CpuCore>): CpuTimes | null 
 
 function ramStats(used: number, total: number): RamStats {
   return { percent: (used / total) * 100, usedGiB: used / BYTES_PER_GIB, totalGiB: total / BYTES_PER_GIB }
-}
-
-export function ramFromTotals(totalBytes: number, availableBytes: number): RamStats | null {
-  if (!Number.isFinite(totalBytes) || !Number.isFinite(availableBytes) || totalBytes <= 0) return null
-  const available = Math.min(Math.max(availableBytes, 0), totalBytes)
-  return ramStats(totalBytes - available, totalBytes)
 }
 
 function vmStatPages(stdout: string, label: string): number | null {
@@ -66,17 +56,4 @@ export function parseSwapUsage(stdout: string): SwapStats | null {
   const total = swapField(stdout, "total")
   const used = swapField(stdout, "used")
   return total === null || used === null ? null : swapStats(used, total)
-}
-
-/** One "<AllocatedBaseSizeMB> <CurrentUsageMB>" line per Windows page file; sums them all. */
-export function parsePageFile(stdout: string): SwapStats | null {
-  let total = 0
-  let used = 0
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = /^\s*(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?)\s*$/.exec(line)
-    if (!match) continue
-    total += Number(match[1])
-    used += Number(match[2])
-  }
-  return swapStats(used * BYTES_PER_MIB, total * BYTES_PER_MIB)
 }

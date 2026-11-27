@@ -1,4 +1,3 @@
-import { lerp } from "./scale"
 import type { Color, Palette } from "./types"
 
 // The theme is an external object; the tokens below are narrowed structurally instead of via `any`.
@@ -9,14 +8,12 @@ interface Theme {
     muted: Color
     feedback: Record<"success" | "warning" | "error", { base: Color }>
   }
-  syntax: { type: Color; keyword: Color }
+  syntax: { type: Color }
 }
 
-/** Palette from the active theme tokens; no fixed colors. Pink has no token, so it blends purple into error. */
+/** Palette from the active theme tokens; no fixed colors. */
 export function palette(theme: unknown): Palette {
   const t = theme as Theme
-  const purple = t.syntax.keyword
-  const error = t.text.feedback.error.base
   return {
     base: t.text.base,
     muted: t.text.muted,
@@ -24,8 +21,6 @@ export function palette(theme: unknown): Palette {
     success: t.text.feedback.success.base,
     warning: t.text.feedback.warning.base,
     yellow: t.syntax.type,
-    error,
-    purple,
-    pink: lerp(purple, error, 0.4),
+    error: t.text.feedback.error.base,
   }
 }

@@ -4,6 +4,25 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A CPU temperature line under the CPU cell (`temp 43.2°`) read from `macmon pipe`; it is cached
+  for 10 s and omitted when `macmon` is missing or fails, so the card keeps working without it.
+
+### Changed
+
+- Remove the card title entirely: the top border is plain, with no `System` label and no GPU
+  temperature.
+
+### Removed
+
+- GPU and VRAM cells and the whole `nvidia-smi` path (`runNvidiaSmi`, `parseNvidiaSmi`, `GpuStats`,
+  the `gpu` field in stats and the GPU temperature color scale).
+- Non-macOS sources (`linux`, `win32`, `generic`) and their parsers (`/proc/stat`, `/proc/meminfo`,
+  the Windows page file); the package is now macOS-only (`os: ["darwin"]`).
+
 ## [0.1.0] - 2026-11-27
 
 Fork of [`opencode-system-monitor`](https://github.com/Caio2a7/opencode-system-monitor) v0.2.0,

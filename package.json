@@ -1,7 +1,7 @@
 {
   "name": "@matshagam/opencode-system-monitor",
   "version": "0.1.0",
-  "description": "System monitor card for the OpenCode TUI sidebar: CPU, RAM and swap with a free-memory readout, plus GPU and VRAM when nvidia-smi is available. A fork of opencode-system-monitor without the disk cell.",
+  "description": "macOS system monitor card for the OpenCode TUI sidebar: CPU, RAM and swap with a free-memory readout and optional CPU temperature via macmon. A fork of opencode-system-monitor without disk or GPU cells.",
   "type": "module",
   "license": "MIT",
   "author": "matshagam",
@@ -26,15 +26,13 @@
     "cpu",
     "ram",
     "memory",
-    "gpu",
-    "nvidia",
-    "vram",
     "swap",
+    "temperature",
+    "macmon",
     "tui",
     "terminal",
-    "linux",
-    "macos",
-    "windows"
+    "darwin",
+    "macos"
   ],
   "exports": {
     ".": {
@@ -75,9 +73,7 @@
     "node": ">=20"
   },
   "os": [
-    "linux",
-    "darwin",
-    "win32"
+    "darwin"
   ],
   "publishConfig": {
     "access": "public"
