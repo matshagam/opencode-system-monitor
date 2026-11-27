@@ -504,7 +504,7 @@ var plugin = {
     };
     fire();
     const removeSidebar = context.ui.slot({
-      append: "sidebar.content",
+      append: "sidebar.footer",
       render: () => _$createComponent2(MonitorView, {
         get theme() {
           return context.theme;

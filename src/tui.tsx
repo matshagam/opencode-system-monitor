@@ -38,8 +38,10 @@ const plugin = {
     }
     fire()
 
+    // `sidebar.footer` is the pinned bottom block of the sidebar column: it sits
+    // below the scrolling `sidebar.content` and does not scroll away with it.
     const removeSidebar = context.ui.slot({
-      append: "sidebar.content",
+      append: "sidebar.footer",
       render: () => <MonitorView theme={context.theme} stats={stats} />,
     })
 

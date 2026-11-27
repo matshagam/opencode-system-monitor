@@ -6,6 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+
+- Pin the card to the bottom of the sidebar: it now appends to `sidebar.footer` instead of
+  `sidebar.content`, so it stays visible while the session content above it scrolls.
+
 ## [0.2.0] - 2026-11-27
 
 ### Added

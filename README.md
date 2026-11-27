@@ -28,6 +28,8 @@ of a fixed character width.
   therefore larger than `MemAvailable`-style figures.
 - Cells have no fixed width: they share the sidebar width with `flexGrow`, so the row always fills
   the slot minus the border, the horizontal padding and the one-column gaps.
+- The card is pinned to the bottom of the sidebar (`sidebar.footer`): it holds its place while the
+  session content above it scrolls.
 - An unknown metric shows `—` and an unfilled bar; an unknown temperature simply omits the line.
 
 ## Install
