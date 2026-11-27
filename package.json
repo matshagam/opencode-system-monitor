@@ -1,6 +1,6 @@
 {
   "name": "@matshagam/opencode-system-monitor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "macOS system monitor card for the OpenCode TUI sidebar: CPU, RAM and swap with a free-memory readout and optional CPU temperature via macmon. A fork of opencode-system-monitor without disk or GPU cells.",
   "type": "module",
   "license": "MIT",
