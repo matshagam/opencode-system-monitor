@@ -1,0 +1,96 @@
+{
+  "name": "@matshagam/opencode-system-monitor",
+  "version": "0.1.0",
+  "description": "System monitor card for the OpenCode TUI sidebar: CPU, RAM and swap with a free-memory readout, plus GPU and VRAM when nvidia-smi is available. A fork of opencode-system-monitor without the disk cell.",
+  "type": "module",
+  "license": "MIT",
+  "author": "matshagam",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/matshagam/opencode-system-monitor.git"
+  },
+  "homepage": "https://github.com/matshagam/opencode-system-monitor#readme",
+  "bugs": {
+    "url": "https://github.com/matshagam/opencode-system-monitor/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "opencode-v2",
+    "opencode-tui",
+    "opencode-sidebar",
+    "sidebar",
+    "system-monitor",
+    "resource-monitor",
+    "performance-monitor",
+    "cpu",
+    "ram",
+    "memory",
+    "gpu",
+    "nvidia",
+    "vram",
+    "swap",
+    "tui",
+    "terminal",
+    "linux",
+    "macos",
+    "windows"
+  ],
+  "exports": {
+    ".": {
+      "import": "./dist/tui.js",
+      "default": "./dist/tui.js"
+    },
+    "./tui": "./dist/tui.js"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "build": "bun scripts/build.ts",
+    "smoke": "bun scripts/smoke.ts",
+    "prepack": "bun scripts/build.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "peerDependencies": {
+    "@opentui/core": ">=0.5.14",
+    "@opentui/solid": ">=0.5.14",
+    "solid-js": ">=1.9.0"
+  },
+  "devDependencies": {
+    "@opencode/plugin": "2.0.22",
+    "@opentui/core": "0.5.14",
+    "@opentui/solid": "0.5.14",
+    "@types/bun": "^1.4.2",
+    "@types/node": "^26.6.4",
+    "solid-js": "1.9.12",
+    "typescript": "^7.0.2"
+  },
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "os": [
+    "linux",
+    "darwin",
+    "win32"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "peerDependenciesMeta": {
+    "@opentui/core": {
+      "optional": true
+    },
+    "@opentui/solid": {
+      "optional": true
+    },
+    "solid-js": {
+      "optional": true
+    }
+  }
+}

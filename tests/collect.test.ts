@@ -1,0 +1,104 @@
+import { describe, expect, test } from "bun:test"
+import { createCollector, type CollectorDeps } from "../src/stats/collect"
+import { MEMINFO, PROC_STAT_A, PROC_STAT_B, SMI_LINE } from "./fixtures"
+
+function fakeDeps(over: Partial<CollectorDeps> & { files?: Record<string, string> } = {}) {
+  const { files: given, ...rest } = over
+  const files: Record<string, string> = {
+    "/proc/stat": PROC_STAT_A,
+    "/proc/meminfo": MEMINFO,
+    ...given,
+  }
+  const deps: CollectorDeps = {
+    readText: async (path) => {
+      if (!(path in files)) throw new Error(`ENOENT ${path}`)
+      return files[path]!
+    },
+    runSmi: async () => SMI_LINE,
+    run: async () => {
+      throw new Error("run not faked")
+    },
+    cpus: () => [],
+    totalmem: () => 0,
+    freemem: () => 0,
+    now: () => 0,
+    platform: "linux",
+    env: {},
+    ...rest,
+  }
+  return { deps, files }
+}
+
+const errno = (code: string, message = code) => Object.assign(new Error(message), { code })
+
+describe("createCollector", () => {
+  test("first collect: all metrics present, cpu rate still unknown", async () => {
+    const stats = await createCollector(fakeDeps().deps).collect()
+    expect(stats.cpu?.percent ?? null).toBeNull()
+    expect(stats.swap?.percent).toBeCloseTo(12.5, 10)
+    expect(stats.ram?.percent).toBeCloseTo(50, 10)
+    expect(stats.gpu && "util" in stats.gpu ? stats.gpu.util : null).toBe(89)
+  })
+
+  test("second collect derives cpu percent from deltas", async () => {
+    const { deps, files } = fakeDeps()
+    const c = createCollector(deps)
+    await c.collect()
+    files["/proc/stat"] = PROC_STAT_B
+    const stats = await c.collect()
+    expect(stats.cpu?.percent).toBeCloseTo(50, 10)
+  })
+
+  test("nvidia-smi ENOENT means no GPU (null)", async () => {
+    const { deps } = fakeDeps({ runSmi: async () => { throw errno("ENOENT") } })
+    expect((await createCollector(deps).collect()).gpu).toBeNull()
+  })
+
+  test("other nvidia-smi failure becomes { error: message }", async () => {
+    const { deps } = fakeDeps({ runSmi: async () => { throw new Error("driver mismatch") } })
+    expect((await createCollector(deps).collect()).gpu).toEqual({ error: "driver mismatch" })
+  })
+
+  test("missing /proc/meminfo nulls ram and swap but keeps cpu", async () => {
+    const { deps } = fakeDeps()
+    const readText = deps.readText
+    deps.readText = async (p) => {
+      if (p === "/proc/meminfo") throw new Error("gone")
+      return readText(p)
+    }
+    const stats = await createCollector(deps).collect()
+    expect(stats.ram).toBeNull()
+    expect(stats.cpu).not.toBeNull()
+    expect(stats.swap).toBeNull()
+  })
+
+  test("malformed file contents null the metric instead of throwing", async () => {
+    const { deps } = fakeDeps({ files: { "/proc/stat": "junk", "/proc/meminfo": "junk" } })
+    const stats = await createCollector(deps).collect()
+    expect(stats.cpu).toBeNull()
+    expect(stats.ram).toBeNull()
+  })
+
+  test("never throws even if every dependency rejects", async () => {
+    const fail = async () => { throw new Error("nope") }
+    const c = createCollector({ readText: fail, runSmi: fail, platform: "linux" })
+    const stats = await c.collect()
+    expect(stats.cpu).toBeNull()
+    expect(stats.ram).toBeNull()
+    expect(stats.swap).toBeNull()
+    expect(stats.gpu).toEqual({ error: "nope" })
+  })
+
+  test("collector instances do not share state", async () => {
+    const a = fakeDeps()
+    const b = fakeDeps()
+    const ca = createCollector(a.deps)
+    const cb = createCollector(b.deps)
+    await ca.collect()
+    a.files["/proc/stat"] = PROC_STAT_B
+    expect((await ca.collect()).cpu?.percent).toBeCloseTo(50, 10)
+    // cb has never collected: its first sample must still be unknown
+    b.files["/proc/stat"] = PROC_STAT_B
+    expect((await cb.collect()).cpu?.percent ?? null).toBeNull()
+  })
+})
